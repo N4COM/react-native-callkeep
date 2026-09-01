@@ -543,7 +543,10 @@ RCT_EXPORT_METHOD(setAudioRoute: (NSString *)uuid
     }
     @catch ( NSException *e ){
         NSLog(@"[RNCallKeep][setAudioRoute] exception: %@",e);
-        reject(@"Failure to set audio route", e, nil);
+        // RCTPromiseRejectBlock requires an NSString here. Passing the NSException
+        // itself makes the TurboModule bridge send it -UTF8String, which is a fatal
+        // unrecognized selector on the New Architecture.
+        reject(@"Failure to set audio route", e.reason ?: e.description, nil);
     }
 }
 
@@ -560,7 +563,10 @@ RCT_EXPORT_METHOD(getAudioRoutes: (RCTPromiseResolveBlock)resolve
     }
     @catch ( NSException *e ) {
         NSLog(@"[RNCallKeep][getAudioRoutes] exception: %@",e);
-        reject(@"Failure to get audio routes", e, nil);
+        // RCTPromiseRejectBlock requires an NSString here. Passing the NSException
+        // itself makes the TurboModule bridge send it -UTF8String, which is a fatal
+        // unrecognized selector on the New Architecture.
+        reject(@"Failure to get audio routes", e.reason ?: e.description, nil);
     }
 }
 
