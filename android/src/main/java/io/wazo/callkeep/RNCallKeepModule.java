@@ -1033,19 +1033,31 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
         }
 
         if (Build.MANUFACTURER.equalsIgnoreCase("Samsung") || Build.MANUFACTURER.equalsIgnoreCase("OnePlus")) {
-            Intent intent = new Intent();
-            intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
-            intent.setComponent(new ComponentName("com.android.server.telecom",
-                    "com.android.server.telecom.settings.EnableAccountPreferenceActivity"));
-
             Context context = this.getAppContext();
             if (context == null) {
                 Log.w(TAG, "[RNCallKeepModule][openPhoneAccounts] no react context found.");
                 return;
             }
 
-            context.startActivity(intent);
-            return;
+            // The screen that lists calling accounts moved from the telecom package to
+            // telecomui (seen on Samsung with Android 17). Try each known location, and
+            // fall through to the standard phone account settings rather than crash.
+            String[][] enableAccountScreens = {
+                {"com.android.server.telecom", "com.android.server.telecom.settings.EnableAccountPreferenceActivity"},
+                {"com.android.server.telecomui", "com.android.server.telecomui.settings.EnableAccountPreferenceActivity"},
+            };
+
+            for (String[] screen : enableAccountScreens) {
+                Intent intent = new Intent();
+                intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_MULTIPLE_TASK);
+                intent.setComponent(new ComponentName(screen[0], screen[1]));
+                try {
+                    context.startActivity(intent);
+                    return;
+                } catch (Exception e) {
+                    Log.w(TAG, "[RNCallKeepModule][openPhoneAccounts] screen unavailable: " + screen[1]);
+                }
+            }
         }
 
         openPhoneAccountSettings();
@@ -1066,7 +1078,11 @@ public class RNCallKeepModule extends ReactContextBaseJavaModule implements Life
             Log.w(TAG, "[RNCallKeepModule][openPhoneAccountSettings] no react context found.");
             return;
         }
-        context.startActivity(intent);
+        try {
+            context.startActivity(intent);
+        } catch (Exception e) {
+            Log.e(TAG, "[RNCallKeepModule][openPhoneAccountSettings] could not open phone account settings", e);
+        }
     }
 
     public static Boolean isConnectionServiceAvailable() {
