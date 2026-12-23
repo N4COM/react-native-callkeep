@@ -25,6 +25,7 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Activity;
+import android.app.Application;
 import android.content.res.Resources;
 import android.content.Intent;
 import android.content.Context;
@@ -85,6 +86,9 @@ public class VoiceConnectionService extends ConnectionService {
     private static PhoneAccountHandle phoneAccountHandle;
     private static String TAG = "RNCallKeep";
     private static int NOTIFICATION_ID = -4567;
+
+    // Set while a refused microphone foreground service waits for a visible activity.
+    private Application.ActivityLifecycleCallbacks foregroundRetryCallbacks = null;
 
     // Delay events sent to RNCallKeepModule when there is no listener available
     private static List<Bundle> delayedEvents = new ArrayList<Bundle>();
@@ -156,10 +160,15 @@ public class VoiceConnectionService extends ConnectionService {
         Log.d(TAG, "[VoiceConnectionService] deinitConnection:" + connectionId);
         VoiceConnectionService.hasOutgoingCall = false;
 
-        currentConnectionService.stopForegroundService();
-
         if (currentConnections.containsKey(connectionId)) {
             currentConnections.remove(connectionId);
+        }
+
+        // The other calls still need the microphone while the app is in the background.
+        if (currentConnections.isEmpty()) {
+            currentConnectionService.stopForegroundService();
+        } else {
+            Log.d(TAG, "[VoiceConnectionService] deinitConnection: other calls remain, keeping foreground service");
         }
     }
 
@@ -361,13 +370,67 @@ public class VoiceConnectionService extends ConnectionService {
 
         try {
             startForeground(FOREGROUND_SERVICE_TYPE_MICROPHONE, notification);
+            Log.d(TAG, "[VoiceConnectionService] Foreground service started");
+            cancelForegroundServiceRetry();
         } catch (Exception e) {
             Log.w(TAG, "[VoiceConnectionService] Can't start foreground service : " + e.toString());
+            retryForegroundServiceWhenVisible();
         }
+    }
+
+    // Android 14+ refuses a microphone foreground service while the app has no visible
+    // activity, which is the case when a push wakes a killed app. Without the service the
+    // microphone is muted a few seconds after the app leaves the screen, so try again as
+    // soon as one of our activities (the incoming call screen included) is resumed.
+    private synchronized void retryForegroundServiceWhenVisible() {
+        if (foregroundRetryCallbacks != null) {
+            return;
+        }
+        Log.d(TAG, "[VoiceConnectionService] Foreground service will be retried when the app is visible");
+
+        foregroundRetryCallbacks = new Application.ActivityLifecycleCallbacks() {
+            @Override
+            public void onActivityResumed(Activity activity) {
+                if (currentConnections.isEmpty()) {
+                    cancelForegroundServiceRetry();
+                    return;
+                }
+                Log.d(TAG, "[VoiceConnectionService] Retrying foreground service, visible: " + activity.getLocalClassName());
+                startForegroundService();
+            }
+
+            @Override
+            public void onActivityCreated(Activity activity, @Nullable Bundle savedInstanceState) {}
+
+            @Override
+            public void onActivityStarted(Activity activity) {}
+
+            @Override
+            public void onActivityPaused(Activity activity) {}
+
+            @Override
+            public void onActivityStopped(Activity activity) {}
+
+            @Override
+            public void onActivitySaveInstanceState(Activity activity, Bundle outState) {}
+
+            @Override
+            public void onActivityDestroyed(Activity activity) {}
+        };
+        getApplication().registerActivityLifecycleCallbacks(foregroundRetryCallbacks);
+    }
+
+    private synchronized void cancelForegroundServiceRetry() {
+        if (foregroundRetryCallbacks == null) {
+            return;
+        }
+        getApplication().unregisterActivityLifecycleCallbacks(foregroundRetryCallbacks);
+        foregroundRetryCallbacks = null;
     }
 
     private void stopForegroundService() {
         Log.d(TAG, "[VoiceConnectionService] stopForegroundService");
+        cancelForegroundServiceRetry();
         ReadableMap foregroundSettings = getForegroundSettings(null);
 
         if (!this.isForegroundServiceConfigured()) {
